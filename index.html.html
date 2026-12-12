@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map story</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.css">
+<style>
+  :root { --accent:#e6ac7b; --font:'EB Garamond', Garamond, Georgia, serif; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:19px/1.55 var(--font); color:#000; background:#ddd; }
+  #map { position:fixed; inset:0; width:100%; height:100%; }
+  .story { position:relative; z-index:1; pointer-events:none; padding:0 4vw; }
+  .step { min-height:100vh; display:flex; align-items:center; padding:30px 0; }
+  .card { pointer-events:auto; background:#fff; color:#000; border-radius:0; padding:22px 24px;
+          width:min(420px, 100%); max-height:86vh; overflow:auto; box-shadow:0 6px 24px rgba(0,0,0,.35);
+          opacity:.55; transition:opacity .3s; }
+  .step.active .card { opacity:1; }
+  .card h2 { margin:0 0 6px; font:700 28px/1.15 var(--font); }
+  .addr { display:inline-block; margin:0 0 14px; padding-bottom:3px; border-bottom:3px solid var(--accent);
+          font:600 15px var(--font); text-transform:uppercase; letter-spacing:.05em; }
+  .card p { margin:0 0 12px; }
+  .card figure { margin:0 0 12px; }
+  .card img { width:100%; display:block; border-radius:0; }
+  figcaption { font:14px/1.4 var(--font); margin-top:4px; }
+  .step.intro { justify-content:center; }
+  .intro .card { width:min(600px, 100%); padding:34px 36px; opacity:1; text-align:left; }
+  .intro h1 { margin:0 0 18px; font:700 48px/1.05 var(--font); }
+  .byline { display:inline-flex; align-items:center; gap:12px; color:#000; text-decoration:none; font:500 20px var(--font); }
+  .byline img { width:44px; height:44px; border-radius:50%; object-fit:cover; display:block; flex:none; }
+  .byline span { text-decoration:underline; text-decoration-color:var(--accent); text-decoration-thickness:3px; text-underline-offset:4px; }
+  .byline:hover span { background:var(--accent); }
+  .pin { width:30px; height:30px; border-radius:50%; background:var(--accent); color:#1a1a1a; border:2px solid #fff;
+         font:700 16px/26px var(--font); text-align:center; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  .pin.active { background:#1a1a1a; color:var(--accent); border-color:var(--accent); }
+  @media (max-width:760px) {
+    .step { align-items:flex-end; padding:20px 0; }
+    .step.intro { align-items:center; }
+    .intro .card { padding:24px 22px; }
+    .intro h1 { font-size:34px; }
+    .card { width:100%; max-height:52vh; padding:16px 18px; }
+    .card h2 { font-size:24px; }
+  }
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Interactive map"></div>
+<div class="story" id="story"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.js"></script>
+<script>
+/* ============ EDIT THIS ============ */
+const STYLE = "https://tiles.openfreemap.org/styles/liberty"; // or /positron, /bright
+const STOPS = [
+  { title: "Alessandra “Lemon” Wood", address: "11200 Lakeline Mall Dr, Cedar Park, TX 78613",
+    text: "<p>text text text text text text text text text text text placeholder placeholder!</p>", images: [] },
+  { title: "Aaron Fan", address: "13776 US-183, Austin, TX 78750",
+    text: "<p>text text text text text</p>", images: [] },
+  { title: "Sunny George", address: "14010 N Hwy 183, Austin, TX 78717",
+    lat: 30.473282105374615, lng: -97.80009931324587,
+    text: "<p>text text text text</p>", images: [] },
+  { title: "Emily Rincon", address: "109 Jacob Fontaine Ln suite 600, Austin, TX 78752",
+    query: "109 Jacob Fontaine Ln, Austin, TX 78752",   // geocoder-friendly version (no suite)
+    text: "<p>text text text text</p>", images: [] },
+  { title: "Lainey Byrne", address: "12017 Amherst Dr, Austin, TX 78759",
+    text: "<p>text text text</p>", images: [] },
+  { title: "Ashlesh Mishra", address: "Millwright Pkwy, Austin, TX 78750",
+    text: "<p>text text text</p>", images: [] }
+];
+// No lat/lng yet? The page looks them up automatically. Open the browser console (F12)
+// after it loads: it prints each stop's coordinates so you can paste them in as lat/lng
+// and skip the lookup for good.
+
+// ---- Opening title card (edit freely) ----
+const INTRO = {
+  title: "Where Are Students Listening?",
+  name:  "Vedanti Patil",
+  role:  "Horizon Editor-in-Chief",
+  url:   "https://westwoodhorizon.com/staff_name/vedanti-patil/",
+  photo: "https://westwoodhorizon.com/wp-content/uploads/2026/07/Untitled-1500-x-1500-px-Vedanti-Patil-1200x1200.png"
+};
+/* ================================== */
+
+const mobile = () => window.innerWidth <= 760;
+// keeps the pin clear of the text box: left side on desktop, top part of the screen on mobile
+const pad = () => mobile() ? { top:20, right:20, left:20, bottom:Math.round(innerHeight*0.55) }
+                           : { top:40, right:40, bottom:40, left:480 };
+
+const m = new maplibregl.Map({
+  container: "map", style: STYLE,
+  center: [-97.77, 30.42], zoom: 10, attributionControl: { compact: true }
+});
+m.addControl(new maplibregl.NavigationControl({ showCompass:false }), "top-right");
+m.scrollZoom.disable();                       // so the mouse wheel scrolls the story
+if (mobile()) { m.dragPan.disable(); m.touchZoomRotate.disable(); }  // so a swipe scrolls the story
+
+const story = document.getElementById("story");
+const pins = [], steps = [];
+let current = 0, overview = null;
+
+const intro = document.createElement("section");
+intro.className = "step intro";
+intro.innerHTML = `<div class="card"><h1></h1>
+  <a class="byline" target="_blank" rel="noopener"><img alt=""><span></span></a></div>`;
+intro.querySelector("h1").textContent = INTRO.title;
+intro.querySelector("a").href = INTRO.url;
+intro.querySelector("img").src = INTRO.photo;
+intro.querySelector("span").textContent = `${INTRO.name}, ${INTRO.role}`;
+story.appendChild(intro); steps.push(intro);    // steps[0] is the title card; stop i is steps[i + 1]
+
+STOPS.forEach((s, i) => {
+  const step = document.createElement("section");
+  step.className = "step";
+  step.innerHTML = `<div class="card">
+    <h2>${s.title}</h2><p class="addr">${s.address || ""}</p>
+    ${(s.images||[]).map(im => `<figure><img loading="lazy" src="${im.src}" alt="${im.alt||""}">
+       ${im.caption ? `<figcaption>${im.caption}</figcaption>` : ""}</figure>`).join("")}
+    ${s.text}</div>`;
+  story.appendChild(step); steps.push(step);
+});
+
+function addPin(i) {
+  const s = STOPS[i], el = document.createElement("div");
+  el.className = "pin"; el.textContent = i + 1;
+  el.setAttribute("role","button"); el.setAttribute("aria-label", s.title);
+  el.onclick = () => steps[i + 1].scrollIntoView({ behavior:"smooth", block:"center" });
+  new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(m);
+  pins[i] = el;
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function geocode(s) {
+  const tries = [].concat(s.query || [], s.address, s.address.replace(/\s+(suite|ste|unit|#)\s*\S+/i, ""));
+  for (const q of tries) {
+    try {
+      // bias to the Austin area so the lookup can't jump to another city
+      const url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us" +
+                  "&viewbox=-98.3,30.8,-97.3,30.0&bounded=1&q=" + encodeURIComponent(q);
+      const j = await (await fetch(url)).json();
+      await sleep(1100);                      // the free geocoder allows 1 request per second
+      if (j[0]) { s.lat = +j[0].lat; s.lng = +j[0].lon; return; }
+    } catch (e) { console.warn(e); await sleep(1100); }
+  }
+  console.warn("NOT FOUND (add lat/lng by hand):", s.title);
+}
+
+async function init() {
+  for (let i = 0; i < STOPS.length; i++) {
+    const s = STOPS[i];
+    if (s.lat == null) await geocode(s);
+    if (s.lat != null) { addPin(i); console.log(`${s.title}: lat: ${s.lat}, lng: ${s.lng}`); }
+  }
+  const b = new maplibregl.LngLatBounds();
+  STOPS.forEach(s => { if (s.lat != null) b.extend([s.lng, s.lat]); });
+  if (!b.isEmpty()) { overview = b; m.fitBounds(b, { padding: 70, duration: 0, maxZoom: 10 }); }
+  flown = -1; update();
+}
+m.on("load", init);
+
+let flown = -1, settle;
+
+// Which card is closest to the middle of the screen right now?
+function closestStep() {
+  let best = 0, bestD = Infinity;
+  steps.forEach((el, i) => {
+    const r = el.getBoundingClientRect();
+    const d = Math.abs(r.top + r.height / 2 - innerHeight / 2);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+
+function update() {
+  const k = closestStep();                    // 0 = title card, 1+ = stops
+  current = k;
+  steps.forEach((e, j) => e.classList.toggle("active", j === k));
+  pins.forEach((e, j) => e && e.classList.toggle("active", j === k - 1));
+  // move the map only once scrolling has paused, so fast scrolling can't trigger a pile-up
+  clearTimeout(settle);
+  settle = setTimeout(() => {
+    if (k === flown) return;
+    if (k === 0) {
+      if (!overview) return;
+      flown = 0; m.stop();
+      const cam = m.cameraForBounds(overview, { padding: 70, maxZoom: 10 });
+      m.flyTo({ center: cam.center, zoom: cam.zoom, pitch: 0, bearing: 0, padding: { top:0, right:0, bottom:0, left:0 }, duration: 1800, essential: true });
+      return;
+    }
+    const s = STOPS[k - 1];
+    if (s.lat == null) return;
+    flown = k; m.stop();
+    m.flyTo({ center:[s.lng, s.lat], zoom:s.zoom || 15, pitch:s.pitch || 0, padding:pad(), speed:.9, essential:true });
+  }, 120);
+}
+
+addEventListener("scroll", update, { passive: true });
+addEventListener("resize", update);
+update();
+</script>
+</body>
+</html>
